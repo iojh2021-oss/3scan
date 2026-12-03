@@ -93,10 +93,11 @@ class VisualOdometryEngine {
                 translation.get(0, 0, t)
                 val oldWorldRotation = cameraRotation
                 val rt = transpose3(r)
+                val previousCameraCenter = cameraCenter.clone()
                 val worldDelta = multiply3(oldWorldRotation, doubleArrayOf(-t[0], -t[1], -t[2]))
                 for (i in 0..2) cameraCenter[i] += worldDelta[i]
                 cameraRotation = multiply3x3(oldWorldRotation, rt)
-                triangulatePairs(oldPoints, newPoints, r, t, k, oldWorldRotation, width, height)
+                triangulatePairs(oldPoints, newPoints, r, t, k, oldWorldRotation, previousCameraCenter, width, height)
                 path.add(floatArrayOf(cameraCenter[0].toFloat(), cameraCenter[1].toFloat(), cameraCenter[2].toFloat()))
                 if (path.size > 1200) path.removeAt(0)
             }
@@ -117,7 +118,7 @@ class VisualOdometryEngine {
 
     private fun triangulatePairs(
         oldPoints: List<Point>, newPoints: List<Point>, r: DoubleArray, t: DoubleArray,
-        k: Mat, oldWorldRotation: DoubleArray, width: Int, height: Int
+        k: Mat, oldWorldRotation: DoubleArray, previousCameraCenter: DoubleArray, width: Int, height: Int
     ) {
         try {
             val p1 = Mat(3, 4, CvType.CV_64F)
@@ -134,16 +135,15 @@ class VisualOdometryEngine {
             Calib3d.triangulatePoints(kp1, kp2, a, b, homogeneous)
             val limit = minOf(homogeneous.cols(), 80)
             for (i in 0 until limit) {
-                val v = DoubleArray(4)
-                homogeneous.get(0, i, v)
+                val v = DoubleArray(4) { row -> homogeneous.get(row, i)[0] }
                 if (kotlin.math.abs(v[3]) < 1e-8) continue
                 val local = doubleArrayOf(v[0]/v[3], v[1]/v[3], v[2]/v[3])
                 if (local.any { it.isNaN() || it.isInfinite() }) continue
                 val worldOffset = multiply3(oldWorldRotation, local)
                 val world = floatArrayOf(
-                    (cameraCenter[0] - worldOffset[0]).toFloat(),
-                    (cameraCenter[1] - worldOffset[1]).toFloat(),
-                    (cameraCenter[2] - worldOffset[2]).toFloat()
+                    (previousCameraCenter[0] + worldOffset[0]).toFloat(),
+                    (previousCameraCenter[1] + worldOffset[1]).toFloat(),
+                    (previousCameraCenter[2] + worldOffset[2]).toFloat()
                 )
                 if (world.all { it.isFinite() } && world.maxOf { kotlin.math.abs(it) } < 30f) cloud.add(world)
             }
