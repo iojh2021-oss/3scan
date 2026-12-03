@@ -43,4 +43,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("com.google.ar:core:1.46.0")
+    implementation("org.opencv:opencv:4.13.0")
 }
