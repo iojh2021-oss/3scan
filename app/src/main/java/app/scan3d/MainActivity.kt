@@ -4,201 +4,307 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.opengl.GLSurfaceView
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.google.ar.core.ArCoreApk
-import com.google.ar.core.Config
-import com.google.ar.core.Session
-import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 
-class MainActivity : Activity() {
-    private lateinit var glView: GLSurfaceView
-    private lateinit var renderer: RoomWireframeRenderer
+class MainActivity : Activity(), SensorEventListener {
+    private lateinit var previewView: PreviewView
+    private lateinit var overlay: FeatureOverlayView
     private lateinit var statusText: TextView
-    private lateinit var positionText: TextView
-    private var session: Session? = null
-    private var installRequested = false
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var metricsText: TextView
+    private lateinit var scanButton: Button
+    private lateinit var cameraExecutor: ExecutorService
+    private lateinit var sensorManager: SensorManager
+    private val scanning = AtomicBoolean(false)
+    private val latestFeatures = AtomicReference<List<Pair<Float, Float>>>(emptyList())
+    private val scanFrames = JSONArray()
+    private var frameCount = 0
+    private var featureTotal = 0
+    private var yaw = 0f
+    private var pitch = 0f
+    private var roll = 0f
+    private var cameraStarted = false
 
-    companion object {
-        private const val CAMERA_PERMISSION_REQUEST = 41
-    }
+    companion object { private const val CAMERA_PERMISSION = 41 }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(5, 8, 12)
         window.navigationBarColor = Color.rgb(5, 8, 12)
-        buildInterface()
-        checkCameraPermission()
+        cameraExecutor = Executors.newSingleThreadExecutor()
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        buildUi()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        } else {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION)
+        }
     }
 
-    private fun buildInterface() {
+    private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(14, 18, 14, 12)
             setBackgroundColor(Color.rgb(5, 8, 12))
-            setPadding(20, 22, 20, 18)
         }
-
         val title = TextView(this).apply {
             text = "3SCAN  /  ROOM TRACE"
-            textSize = 19f
+            textSize = 20f
+            letterSpacing = .12f
             setTextColor(Color.WHITE)
-            letterSpacing = 0.12f
         }
         root.addView(title)
-
         statusText = TextView(this).apply {
-            text = "Preparing camera and motion tracking…"
+            text = "Starting live camera…"
             textSize = 12f
             setTextColor(Color.rgb(130, 220, 190))
-            setPadding(0, 10, 0, 12)
+            setPadding(0, 7, 0, 10)
         }
         root.addView(statusText)
 
-        glView = GLSurfaceView(this).apply {
-            setEGLContextClientVersion(2)
-            preserveEGLContextOnPause = true
-            renderer = RoomWireframeRenderer { pose ->
-                mainHandler.post {
-                    positionText.text = pose
-                }
-            }
-            setRenderer(renderer)
-            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        val cameraFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
         }
-        root.addView(
-            glView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        )
+        previewView = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        cameraFrame.addView(previewView, FrameLayout.LayoutParams(-1, -1))
+        overlay = FeatureOverlayView(this)
+        cameraFrame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        root.addView(cameraFrame, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        positionText = TextView(this).apply {
-            text = "X  --   Y  --   Z  --\nROTATION  --"
-            textSize = 13f
-            setTextColor(Color.WHITE)
+        metricsText = TextView(this).apply {
+            text = "FEATURES  --     FRAMES  0\nYAW  --   PITCH  --   ROLL  --"
+            textSize = 12f
             typeface = android.graphics.Typeface.MONOSPACE
-            setPadding(0, 14, 0, 10)
+            setTextColor(Color.WHITE)
+            setPadding(0, 12, 0, 8)
         }
-        root.addView(positionText)
+        root.addView(metricsText)
 
-        val scanButton = Button(this).apply {
-            text = "RESET TRACKING ORIGIN"
+        scanButton = Button(this).apply {
+            text = "START ROOM SCAN"
+            setOnClickListener { toggleScan() }
+        }
+        root.addView(scanButton, LinearLayout.LayoutParams(-1, -2))
+
+        val saveButton = Button(this).apply {
+            text = "SAVE LIGHTWEIGHT MAP"
+            setOnClickListener { saveMap() }
+        }
+        root.addView(saveButton, LinearLayout.LayoutParams(-1, -2))
+
+        val resetButton = Button(this).apply {
+            text = "RESET SCAN"
             setOnClickListener {
-                renderer.resetOrigin()
-                statusText.text = "Tracking origin reset. Move slowly to map the room."
+                synchronized(scanFrames) { while (scanFrames.length() > 0) scanFrames.remove(scanFrames.length() - 1) }
+                frameCount = 0
+                featureTotal = 0
+                scanning.set(false)
+                scanButton.text = "START ROOM SCAN"
+                statusText.text = "Scan reset. Point the camera around the room."
+                updateMetrics(latestFeatures.get().size)
             }
         }
-        root.addView(scanButton)
-
+        root.addView(resetButton, LinearLayout.LayoutParams(-1, -2))
         val note = TextView(this).apply {
-            text = "LOCAL PROCESSING  •  NO PHOTO STORAGE\nPrototype: live pose + wireframe preview"
+            text = "ON-DEVICE CAMERA ANALYSIS • NO PHOTO/VIDEO SAVED\nSparse visual feature map; metric 3D depth is not available on unsupported ARCore devices."
             textSize = 10f
-            setTextColor(Color.rgb(125, 140, 155))
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 0)
+            setTextColor(Color.rgb(125, 140, 155))
+            setPadding(0, 7, 0, 0)
         }
         root.addView(note)
-
         setContentView(root)
     }
 
-    private fun checkCameraPermission() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
-            startArSession()
+    private fun startCamera() {
+        if (cameraStarted) return
+        val providerFuture = ProcessCameraProvider.getInstance(this)
+        providerFuture.addListener({
+            try {
+                val provider = providerFuture.get()
+                val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setTargetResolution(android.util.Size(640, 480))
+                    .build()
+                analysis.setAnalyzer(cameraExecutor) { image ->
+                    try {
+                        val points = detectCorners(image)
+                        latestFeatures.set(points)
+                        runOnUiThread {
+                            overlay.setPoints(points)
+                            updateMetrics(points.size)
+                            if (!cameraStarted) statusText.text = "Camera live. Move slowly across the room."
+                        }
+                        if (scanning.get()) {
+                            val orientation = JSONArray().put(yaw).put(pitch).put(roll)
+                            val frame = JSONObject()
+                                .put("index", frameCount)
+                                .put("width", image.width)
+                                .put("height", image.height)
+                                .put("orientation_rad", orientation)
+                                .put("features", JSONArray().also { a ->
+                                    points.forEach { p -> a.put(JSONArray().put(p.first.toDouble()).put(p.second.toDouble())) }
+                                })
+                            synchronized(scanFrames) { scanFrames.put(frame) }
+                            frameCount++
+                            featureTotal += points.size
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        image.close()
+                    }
+                }
+                provider.unbindAll()
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                cameraStarted = true
+                statusText.text = "Live camera ready. Press START ROOM SCAN."
+            } catch (e: Exception) {
+                statusText.text = "Camera error: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    // Lightweight corner/texture detector over the luminance plane. Camera frames stay in RAM.
+    private fun detectCorners(image: androidx.camera.core.ImageProxy): List<Pair<Float, Float>> {
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+        val data = ByteArray(buffer.remaining())
+        buffer.get(data)
+        val w = image.width
+        val h = image.height
+        val row = plane.rowStride
+        val pixel = plane.pixelStride
+        val points = ArrayList<Pair<Float, Float>>()
+        val step = 18
+        for (y in 4 until h - 4 step step) {
+            for (x in 4 until w - 4 step step) {
+                fun lum(px: Int, py: Int): Int {
+                    val index = py * row + px * pixel
+                    return if (index in data.indices) data[index].toInt() and 0xff else 0
+                }
+                val gx = abs(lum(x + 2, y) - lum(x - 2, y))
+                val gy = abs(lum(x, y + 2) - lum(x, y - 2))
+                val d1 = abs(lum(x + 2, y + 2) - lum(x - 2, y - 2))
+                val d2 = abs(lum(x + 2, y - 2) - lum(x - 2, y + 2))
+                val score = gx + gy + (d1 + d2) / 2
+                if (score > 95) points.add(Pair(x.toFloat() / w, y.toFloat() / h))
+            }
+        }
+        return points.take(180)
+    }
+
+    private fun toggleScan() {
+        if (scanning.get()) {
+            scanning.set(false)
+            scanButton.text = "RESUME ROOM SCAN"
+            statusText.text = "Capture paused. $frameCount frames collected."
         } else {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.CAMERA),
-                CAMERA_PERMISSION_REQUEST
-            )
+            scanning.set(true)
+            scanButton.text = "PAUSE ROOM SCAN"
+            statusText.text = "Scanning… move slowly; overlap each view."
         }
     }
 
-    private fun startArSession() {
+    private fun updateMetrics(count: Int) {
+        metricsText.text = String.format(
+            java.util.Locale.US,
+            "FEATURES  %d     FRAMES  %d\nYAW %+.0f°  PITCH %+.0f°  ROLL %+.0f°",
+            count, frameCount, Math.toDegrees(yaw.toDouble()),
+            Math.toDegrees(pitch.toDouble()), Math.toDegrees(roll.toDouble())
+        )
+    }
+
+    private fun saveMap() {
+        val frames = JSONArray()
+        synchronized(scanFrames) {
+            for (i in 0 until scanFrames.length()) frames.put(scanFrames.getJSONObject(i))
+        }
+        if (frames.length() == 0) {
+            statusText.text = "Nothing to save. Start a scan and move the camera first."
+            return
+        }
         try {
-            val availability = ArCoreApk.getInstance().checkAvailability(this)
-            if (!availability.isSupported) {
-                statusText.text = "ARCore is not supported on this device. Tracking is unavailable."
-                return
-            }
-
-            val installStatus = ArCoreApk.getInstance().requestInstall(this, !installRequested)
-            if (installStatus == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
-                installRequested = true
-                statusText.text = "Install Google Play Services for AR, then reopen 3Scan."
-                return
-            }
-
-            val newSession = Session(this)
-            val config = Config(newSession).apply {
-                planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
-                updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
-            }
-            newSession.configure(config)
-            session = newSession
-            renderer.setSession(newSession)
-            statusText.text = "ARCore ready. Move the phone slowly around the room."
-            glView.onResume()
-            newSession.resume()
+            val map = JSONObject()
+                .put("format", "3SCAN_FEATURE_MAP")
+                .put("version", 1)
+                .put("created_at_ms", System.currentTimeMillis())
+                .put("coordinate_note", "2D normalized image features plus device orientation; not metric 3D geometry")
+                .put("frames", frames)
+            val file = File(filesDir, "room_${System.currentTimeMillis()}.rt3d")
+            file.writeText(map.toString())
+            statusText.text = "Saved ${frames.length()} frames • ${file.length() / 1024.0} KB in app storage."
         } catch (e: Exception) {
-            statusText.text = "AR initialization: ${e.javaClass.simpleName} — ${e.message ?: "unavailable"}"
+            statusText.text = "Save failed: ${e.message ?: "storage error"}"
         }
     }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+            val matrix = FloatArray(9)
+            SensorManager.getRotationMatrixFromVector(matrix, event.values)
+            val orientation = FloatArray(3)
+            SensorManager.getOrientation(matrix, orientation)
+            azimuth = orientation[0]
+            pitch = orientation[1]
+            roll = orientation[2]
+            runOnUiThread { updateMetrics(latestFeatures.get().size) }
+        }
+    }
+
+    private var azimuth = 0f
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     override fun onResume() {
         super.onResume()
-        if (::glView.isInitialized && session != null) {
-            try {
-                session?.resume()
-                glView.onResume()
-            } catch (e: Exception) {
-                statusText.text = "Resume failed: ${e.message ?: "unknown error"}"
-            }
-        } else if (::glView.isInitialized &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        ) {
-            startArSession()
+        sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.also {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
+        if (::previewView.isInitialized && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
     }
 
     override fun onPause() {
-        if (::glView.isInitialized) glView.onPause()
-        session?.pause()
+        sensorManager.unregisterListener(this)
         super.onPause()
     }
 
     override fun onDestroy() {
-        session?.close()
-        session = null
+        if (::cameraExecutor.isInitialized) cameraExecutor.shutdown()
         super.onDestroy()
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == CAMERA_PERMISSION_REQUEST) {
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                startArSession()
-            } else {
-                statusText.text = "Camera permission is required for room tracking."
-            }
+        if (requestCode == CAMERA_PERMISSION) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCamera()
+            else statusText.text = "Camera permission is required."
         }
     }
 }
