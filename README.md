@@ -1,47 +1,35 @@
 # 3Scan
 
-Lightweight, offline-first Android room scanning and phone-position prototype.
+Offline-first Android camera scanning prototype with an ARCore-independent CameraX fallback.
 
-## Current milestone
+## Current camera fallback milestone
 
-This first Android foundation includes:
+- Live rear-camera preview using CameraX.
+- On-device luminance-based sparse corner/edge feature detection.
+- Live visual feature overlay.
+- Rotation-vector sensor readout (yaw, pitch, roll).
+- Start, pause, reset and save scan session controls.
+- Saves a compact JSON-based `.rt3d` feature-session file in app-private storage.
+- Camera frames are processed in memory; no photos or videos are written.
 
-- Kotlin Android application (min SDK 24).
-- ARCore optional integration and runtime support checks.
-- Camera permission and ARCore install flow.
-- Live ARCore camera pose (position and tracking state).
-- A lightweight OpenGL ES wireframe room preview with a phone-position marker.
-- GitHub Actions debug APK build.
+## Important accuracy boundary
 
-**Important:** this milestone proves device tracking and the rendering pipeline. It does not yet claim to reconstruct accurate room walls or dimensions. Surface/plane collection, room-boundary fitting, compact RT3D export, and relocalization are the next implementation milestones.
+On devices without ARCore/Depth support, this fallback is **not yet a metric 3D room scanner**. It records normalized image feature coordinates per frame and phone orientation. It does not currently recover camera translation, depth, wall planes, room dimensions, or a metrically scaled 3D mesh. The overlay marks image features, not reconstructed 3D points.
+
+The next engineering milestone is temporal feature correspondence/visual odometry, followed by multi-view geometry or a supported depth source, plane fitting, room-boundary estimation, and relocalization. Do not interpret the current `.rt3d` feature session as a measured room model.
 
 ## Build
 
-Open this repository in Android Studio, allow Gradle sync, then run the `app` configuration on an ARCore-supported Android device.
+GitHub Actions workflow: **Android Debug APK**. It uploads `app-debug.apk` as an artifact.
 
-Or run the GitHub Actions workflow **Android Debug APK**. It builds `app/build/outputs/apk/debug/app-debug.apk` and uploads it as an artifact.
+## Stack
 
-## Architecture
+- Kotlin / Android
+- CameraX Preview + ImageAnalysis
+- Android rotation-vector sensor
+- OpenGL ES renderer retained for the ARCore path
+- ARCore remains optional and is used only on supported devices
 
-- `MainActivity`: permissions, ARCore lifecycle, status and controls.
-- `RoomWireframeRenderer`: OpenGL ES wireframe renderer and ARCore pose sampling.
-- ARCore is declared **optional** so the app can start and report unsupported devices rather than being hidden from them.
-- No room photographs or video are written to storage. The current milestone only reads camera frames for on-device tracking.
+## Privacy
 
-## Requirements
-
-- Android 7.0 / API 24 or newer.
-- Rear camera.
-- Google Play Services for AR on supported devices.
-- Camera permission.
-
-ARCore support varies by device. The app checks support at runtime and reports the result.
-
-## Roadmap
-
-1. Device diagnostics and live pose tracking.
-2. Collect ARCore horizontal/vertical planes and feature points.
-3. Fit room floor, walls, corners and dimensions.
-4. Save compact geometry and visual landmarks in the `.rt3d` format.
-5. Reload a room and relocalize the phone against its saved landmarks.
-6. Add accuracy diagnostics and low-power rendering options.
+Camera frames are analyzed on-device and discarded after processing. Only extracted feature coordinates, frame dimensions, timestamps, and orientation values are stored when the user explicitly saves a scan.
