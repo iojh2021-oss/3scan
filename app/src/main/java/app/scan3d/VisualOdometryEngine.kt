@@ -79,7 +79,7 @@ class VisualOdometryEngine {
             val p2 = MatOfPoint2f(*newPoints.toTypedArray())
             val k = cameraMatrix(width, height)
             val mask = Mat()
-            val essential = Calib3d.findEssentialMat(p1, p2, k, Calib3d.RANSAC, 0.999, 1.5, mask)
+            val essential = Calib3d.findEssentialMat(p1, p2, k, Calib3d.RANSAC, 0.999, 1.5, 1000)
             val rotation = Mat()
             val translation = Mat()
             val inliers = if (!essential.empty()) {
@@ -125,7 +125,7 @@ class VisualOdometryEngine {
             val p2 = Mat(3, 4, CvType.CV_64F)
             val e1 = doubleArrayOf(1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0)
             val e2 = doubleArrayOf(r[0],r[1],r[2],t[0], r[3],r[4],r[5],t[1], r[6],r[7],r[8],t[2])
-            p1.put(0,0,e1); p2.put(0,0,e2)
+            p1.put(0,0,*e1); p2.put(0,0,*e2)
             val kp1 = Mat(); val kp2 = Mat()
             Core.gemm(k, p1, 1.0, Mat(), 0.0, kp1)
             Core.gemm(k, p2, 1.0, Mat(), 0.0, kp2)
@@ -158,7 +158,7 @@ class VisualOdometryEngine {
     private fun cameraMatrix(w: Int, h: Int): Mat {
         val f = 0.92 * maxOf(w, h)
         return Mat(3,3,CvType.CV_64F).apply {
-            put(0,0, doubleArrayOf(f,0.0,w/2.0, 0.0,f,h/2.0, 0.0,0.0,1.0))
+            put(0,0, *doubleArrayOf(f,0.0,w/2.0, 0.0,f,h/2.0, 0.0,0.0,1.0))
         }
     }
 
