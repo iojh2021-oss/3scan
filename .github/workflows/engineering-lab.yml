@@ -9,6 +9,8 @@ on:
         default: all
         type: choice
         options: [all, 3scan, Sudio, inteligen, sunp, payesh, Payeshgpt, for, lanbarshey, Unicode]
+  push:
+    branches: ["debug/**"]
   pull_request:
     branches: [main]
     paths:
@@ -25,7 +27,7 @@ concurrency:
 jobs:
   project-tests:
     name: Test ${{ matrix.project }}
-    if: github.event_name == 'pull_request' || inputs.project == 'all' || inputs.project == matrix.project
+    if: github.event_name != 'workflow_dispatch' || inputs.project == 'all' || inputs.project == matrix.project
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -86,7 +88,7 @@ jobs:
 
   android-emulator-smoke:
     name: 3Scan Android emulator launch test
-    if: github.event_name == 'pull_request' || inputs.project == 'all' || inputs.project == '3scan'
+    if: github.event_name != 'workflow_dispatch' || inputs.project == 'all' || inputs.project == '3scan'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
