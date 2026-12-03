@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: iojh2021-oss/${{ matrix.project }}
-          ref: main
+          ref: ${{ matrix.project == '3scan' && (github.head_ref || github.ref_name) || 'main' }}
           path: project
       - name: Set up Java
         if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode' || matrix.project == 'for'
