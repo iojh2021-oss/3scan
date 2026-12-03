@@ -38,7 +38,7 @@ case "$PROJECT" in
     if [[ -f Cargo.toml ]]; then run cargo test --workspace; elif [[ -f server/Cargo.toml ]]; then run cargo test --manifest-path server/Cargo.toml; else fail "No Rust manifest found"; fi
     ;;
   for)
-    if [[ -f native/package.json ]]; then (cd native && run npm test); fi
+    if [[ -f native/package.json ]] && node -e "process.exit(require('./native/package.json').scripts?.test ? 0 : 1)"; then (cd native && run npm test); fi
     run bash native/build.sh
     ;;
   lanbarshey)
