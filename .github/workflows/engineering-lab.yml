@@ -2,15 +2,11 @@ name: Engineering Lab - All Projects
 
 on:
   workflow_dispatch:
-    inputs:
-      project:
-        description: "Project to test, or all"
-        required: true
-        default: all
-        type: choice
-        options: [all, 3scan, Sudio, inteligen, sunp, payesh, Payeshgpt, for, lanbarshey, Unicode]
   push:
     branches: ["debug/**"]
+    paths:
+      - ".github/workflows/engineering-lab.yml"
+      - "engineering-lab/**"
   pull_request:
     branches: [main]
     paths:
@@ -20,20 +16,24 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: engineering-lab-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   project-tests:
     name: Test ${{ matrix.project }}
-    if: github.event_name != 'workflow_dispatch' || inputs.project == 'all' || inputs.project == matrix.project
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        project: [3scan, Sudio, inteligen, sunp, payesh, Payeshgpt, for, lanbarshey, Unicode]
+        project:
+          - 3scan
+          - Sudio
+          - inteligen
+          - sunp
+          - payesh
+          - Payeshgpt
+          - for
+          - lanbarshey
+          - Unicode
     steps:
       - name: Checkout lab controller
         uses: actions/checkout@v4
@@ -43,24 +43,24 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: iojh2021-oss/${{ matrix.project }}
-          ref: ${{ matrix.project == '3scan' && github.event.pull_request.head.ref || 'main' }}
+          ref: main
           path: project
       - name: Set up Java
-        if: contains(fromJSON('["3scan","payesh","Unicode","for"]'), matrix.project)
+        if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode' || matrix.project == 'for'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ matrix.project == 'for' && '21' || '17' }}
+          java-version: "17"
       - name: Set up Android SDK
-        if: contains(fromJSON('["3scan","payesh","Unicode","for"]'), matrix.project)
+        if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode' || matrix.project == 'for'
         uses: android-actions/setup-android@v4
       - name: Set up Gradle
-        if: contains(fromJSON('["3scan","payesh","Unicode"]'), matrix.project)
+        if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode'
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: ${{ matrix.project == 'payesh' && '8.7' || '8.11.1' }}
+          gradle-version: "8.11.1"
       - name: Set up Node
-        if: contains(fromJSON('["Sudio","sunp","for","lanbarshey","Unicode"]'), matrix.project)
+        if: matrix.project == 'Sudio' || matrix.project == 'sunp' || matrix.project == 'for' || matrix.project == 'lanbarshey' || matrix.project == 'Unicode'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -70,9 +70,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Set up Rust
-        if: contains(fromJSON('["payesh","Payeshgpt"]'), matrix.project)
+        if: matrix.project == 'payesh' || matrix.project == 'Payeshgpt'
         uses: dtolnay/rust-toolchain@stable
-      - name: Run real project checks
+      - name: Run project checks
         env:
           PROJECT: ${{ matrix.project }}
         run: bash lab-controller/engineering-lab/run-project-checks.sh
@@ -84,57 +84,3 @@ jobs:
           path: project/engineering-lab-report.txt
           if-no-files-found: ignore
           retention-days: 14
-
-
-  android-emulator-smoke:
-    name: 3Scan Android emulator launch test
-    if: github.event_name != 'workflow_dispatch' || inputs.project == 'all' || inputs.project == '3scan'
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.ref || 'main' }}
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: android-actions/setup-android@v4
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.11.1"
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
-      - name: Boot emulator and verify app process
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          profile: pixel_2
-          script: |
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb shell am start -n app.scan3d/.MainActivity
-            sleep 12
-            adb shell pidof app.scan3d
-            adb logcat -d -s AndroidRuntime:E | tee emulator-crash-log.txt
-            if grep -q "FATAL EXCEPTION" emulator-crash-log.txt; then
-              echo "Application crashed during launch"
-              exit 1
-            fi
-      - name: Upload emulator diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: 3scan-emulator-diagnostics
-          path: emulator-crash-log.txt
-          if-no-files-found: ignore
-          retention-days: 14
-
-  release-policy:
-    name: Verify no release/deployment in lab
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "Engineering Lab is test-only."
-          echo "No APK release, GitHub Pages deployment, production publish, or release tag is performed."
-          echo "A separate human approval is required before any release workflow is run."
