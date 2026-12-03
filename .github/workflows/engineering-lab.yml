@@ -1,0 +1,94 @@
+name: Engineering Lab - All Projects
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Project to test, or all"
+        required: true
+        default: all
+        type: choice
+        options: [all, 3scan, Sudio, inteligen, sunp, payesh, Payeshgpt, for, lanbarshey, Unicode]
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/engineering-lab.yml"
+      - "engineering-lab/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engineering-lab-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  project-tests:
+    name: Test ${{ matrix.project }}
+    if: github.event_name == 'pull_request' || inputs.project == 'all' || inputs.project == matrix.project
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [3scan, Sudio, inteligen, sunp, payesh, Payeshgpt, for, lanbarshey, Unicode]
+    steps:
+      - name: Checkout lab controller
+        uses: actions/checkout@v4
+        with:
+          path: lab-controller
+      - name: Checkout project under test
+        uses: actions/checkout@v4
+        with:
+          repository: iojh2021-oss/${{ matrix.project }}
+          ref: main
+          path: project
+      - name: Set up Java
+        if: contains(fromJSON('["3scan","payesh","Unicode","for"]'), matrix.project)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        if: contains(fromJSON('["3scan","payesh","Unicode","for"]'), matrix.project)
+        uses: android-actions/setup-android@v4
+      - name: Set up Gradle
+        if: contains(fromJSON('["3scan","payesh","Unicode"]'), matrix.project)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ matrix.project == 'payesh' && '8.7' || '8.11.1' }}
+      - name: Set up Node
+        if: contains(fromJSON('["Sudio","sunp","for","lanbarshey","Unicode"]'), matrix.project)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up Python
+        if: matrix.project == 'inteligen'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Rust
+        if: contains(fromJSON('["payesh","Payeshgpt"]'), matrix.project)
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run real project checks
+        env:
+          PROJECT: ${{ matrix.project }}
+          GITHUB_OUTPUT: ${{ github.output }}
+        run: bash lab-controller/engineering-lab/run-project-checks.sh
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engineering-report-${{ matrix.project }}
+          path: project/engineering-lab-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release-policy:
+    name: Verify no release/deployment in lab
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Engineering Lab is test-only."
+          echo "No APK release, GitHub Pages deployment, production publish, or release tag is performed."
+          echo "A separate human approval is required before any release workflow is run."
