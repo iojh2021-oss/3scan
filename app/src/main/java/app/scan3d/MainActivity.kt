@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val scanning = AtomicBoolean(false)
     private val latestFeatures = AtomicReference<List<Pair<Float, Float>>>(emptyList())
     private val scanFrames = JSONArray()
-    private val vo = VisualOdometryEngine()
+    private lateinit var vo: VisualOdometryEngine
     private var frameCount = 0
     private var cameraStarted = false
     private var scanFinalized = false
@@ -63,7 +63,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         cameraExecutor = Executors.newSingleThreadExecutor()
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
-        openCvReady = OpenCVLoader.initLocal()
+        openCvReady = try {
+            OpenCVLoader.initLocal()
+        } catch (error: Throwable) {
+            android.util.Log.e("3Scan", "OpenCV native initialization failed", error)
+            false
+        }
+        if (openCvReady) {
+            try {
+                // ORB/BFMatcher call native JNI methods: create them only AFTER OpenCV loads.
+                vo = VisualOdometryEngine()
+            } catch (error: Throwable) {
+                android.util.Log.e("3Scan", "Vision engine construction failed", error)
+                openCvReady = false
+            }
+        }
         buildUi()
         if (!openCvReady) statusText.text = "OpenCV native engine failed to load. Camera preview remains available."
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -269,7 +283,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun restartScan() {
         scanning.set(false)
-        vo.reset()
+        if (openCvReady && ::vo.isInitialized) vo.reset()
         synchronized(scanFrames) { while (scanFrames.length() > 0) scanFrames.remove(scanFrames.length()-1) }
         frameCount = 0
         scanFinalized = false

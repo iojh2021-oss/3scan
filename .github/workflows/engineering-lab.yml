@@ -1,0 +1,86 @@
+name: Engineering Lab - All Projects
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["debug/**"]
+    paths:
+      - ".github/workflows/engineering-lab.yml"
+      - "engineering-lab/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/engineering-lab.yml"
+      - "engineering-lab/**"
+
+permissions:
+  contents: read
+
+jobs:
+  project-tests:
+    name: Test ${{ matrix.project }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - 3scan
+          - Sudio
+          - inteligen
+          - sunp
+          - payesh
+          - Payeshgpt
+          - for
+          - lanbarshey
+          - Unicode
+    steps:
+      - name: Checkout lab controller
+        uses: actions/checkout@v4
+        with:
+          path: lab-controller
+      - name: Checkout project under test
+        uses: actions/checkout@v4
+        with:
+          repository: iojh2021-oss/${{ matrix.project }}
+          ref: ${{ matrix.project == '3scan' && (github.head_ref || github.ref_name) || 'main' }}
+          path: project
+      - name: Set up Java
+        if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode' || matrix.project == 'for'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.project == 'for' && '21' || '17' }}
+      - name: Set up Android SDK
+        if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode' || matrix.project == 'for'
+        uses: android-actions/setup-android@v4
+      - name: Set up Gradle
+        if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Set up Node
+        if: matrix.project == 'Sudio' || matrix.project == 'sunp' || matrix.project == 'for' || matrix.project == 'lanbarshey' || matrix.project == 'Unicode'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up Python
+        if: matrix.project == 'inteligen'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Rust
+        if: matrix.project == 'payesh' || matrix.project == 'Payeshgpt'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run project checks
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: bash lab-controller/engineering-lab/run-project-checks.sh
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engineering-report-${{ matrix.project }}
+          path: project/engineering-lab-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
