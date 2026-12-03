@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var pitch = 0f
     private var roll = 0f
     private var cameraStarted = false
+    @Volatile private var scanFinalized = false
 
     companion object { private const val CAMERA_PERMISSION = 41 }
 
@@ -112,6 +113,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         root.addView(scanButton, LinearLayout.LayoutParams(-1, -2))
 
+        val stopButton = Button(this).apply {
+            text = "STOP AND FINISH SCAN"
+            setOnClickListener { stopScan() }
+        }
+        root.addView(stopButton, LinearLayout.LayoutParams(-1, -2))
+
+        val restartButton = Button(this).apply {
+            text = "RESTART SCAN"
+            setOnClickListener { restartScan() }
+        }
+        root.addView(restartButton, LinearLayout.LayoutParams(-1, -2))
+
         val saveButton = Button(this).apply {
             text = "SAVE LIGHTWEIGHT MAP"
             setOnClickListener { saveMap() }
@@ -119,20 +132,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         root.addView(saveButton, LinearLayout.LayoutParams(-1, -2))
 
         val resetButton = Button(this).apply {
-            text = "RESET SCAN"
-            setOnClickListener {
-                synchronized(scanFrames) { while (scanFrames.length() > 0) scanFrames.remove(scanFrames.length() - 1) }
-                frameCount = 0
-                featureTotal = 0
-                scanning.set(false)
-                scanButton.text = "START ROOM SCAN"
-                statusText.text = "Scan reset. Point the camera around the room."
-                updateMetrics(latestFeatures.get().size)
-            }
+            text = "CLEAR SCAN DATA"
+            setOnClickListener { clearScanData("Scan data cleared. Ready for a new scan.") }
         }
         root.addView(resetButton, LinearLayout.LayoutParams(-1, -2))
         val note = TextView(this).apply {
-            text = "ON-DEVICE CAMERA ANALYSIS • NO PHOTO/VIDEO SAVED\nSparse visual feature map; metric 3D depth is not available on unsupported ARCore devices."
+            text = "ON-DEVICE CAMERA ANALYSIS • NO PHOTO/VIDEO SAVED\nCurrent mode records 2D image features and phone orientation only. Room geometry and phone XYZ tracking are not implemented yet."
             textSize = 10f
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(125, 140, 155))
@@ -221,15 +226,47 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun toggleScan() {
+        if (scanFinalized) {
+            statusText.text = "This scan is finished. Press RESTART SCAN to begin a new capture."
+            return
+        }
         if (scanning.get()) {
             scanning.set(false)
-            scanButton.text = "RESUME ROOM SCAN"
-            statusText.text = "Capture paused. $frameCount frames collected."
+            scanButton.text = "RESUME SCAN"
+            statusText.text = "Paused. $frameCount frames captured. Press RESUME or STOP."
         } else {
             scanning.set(true)
-            scanButton.text = "PAUSE ROOM SCAN"
-            statusText.text = "Scanning… move slowly; overlap each view."
+            scanButton.text = "PAUSE SCAN"
+            statusText.text = "Recording frames… move slowly and keep views overlapping."
         }
+    }
+
+    private fun stopScan() {
+        scanning.set(false)
+        scanFinalized = true
+        scanButton.text = "SCAN FINISHED"
+        statusText.text = "Scan finished: $frameCount frames. Save the feature map or restart."
+        updateMetrics(latestFeatures.get().size)
+    }
+
+    private fun restartScan() {
+        clearScanData("New scan started. Slowly sweep the camera around the room.")
+        scanFinalized = false
+        scanning.set(true)
+        scanButton.text = "PAUSE SCAN"
+    }
+
+    private fun clearScanData(message: String) {
+        scanning.set(false)
+        scanFinalized = false
+        synchronized(scanFrames) {
+            while (scanFrames.length() > 0) scanFrames.remove(scanFrames.length() - 1)
+        }
+        frameCount = 0
+        featureTotal = 0
+        scanButton.text = "START ROOM SCAN"
+        statusText.text = message
+        updateMetrics(latestFeatures.get().size)
     }
 
     private fun updateMetrics(count: Int) {
@@ -255,7 +292,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 .put("format", "3SCAN_FEATURE_MAP")
                 .put("version", 1)
                 .put("created_at_ms", System.currentTimeMillis())
-                .put("coordinate_note", "2D normalized image features plus device orientation; not metric 3D geometry")
+                .put("coordinate_note", "2D normalized image features plus device orientation only; no camera translation, depth, metric 3D geometry, or room dimensions")
                 .put("frames", frames)
             val file = File(filesDir, "room_${System.currentTimeMillis()}.rt3d")
             file.writeText(map.toString())
