@@ -1,7 +1,7 @@
 package app.scan3d
 
 import android.Manifest
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.hardware.Sensor
@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
-class MainActivity : Activity(), SensorEventListener {
+class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var previewView: PreviewView
     private lateinit var overlay: FeatureOverlayView
     private lateinit var statusText: TextView
@@ -182,7 +182,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *arrayOf<androidx.camera.core.UseCase>(preview, analysis))
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                 cameraStarted = true
                 statusText.text = "Live camera ready. Press START ROOM SCAN."
             } catch (e: Exception) {
