@@ -182,7 +182,7 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 }
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *arrayOf<androidx.camera.core.UseCase>(preview, analysis))
                 cameraStarted = true
                 statusText.text = "Live camera ready. Press START ROOM SCAN."
             } catch (e: Exception) {
