@@ -272,6 +272,7 @@ class MainActivity : Activity(), SensorEventListener {
             val orientation = FloatArray(3)
             SensorManager.getOrientation(matrix, orientation)
             azimuth = orientation[0]
+            yaw = azimuth
             pitch = orientation[1]
             roll = orientation[2]
             runOnUiThread { updateMetrics(latestFeatures.get().size) }
