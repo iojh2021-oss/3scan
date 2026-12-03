@@ -48,7 +48,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ matrix.project == 'for' && '21' || '17' }}
       - name: Set up Android SDK
         if: contains(fromJSON('["3scan","payesh","Unicode","for"]'), matrix.project)
         uses: android-actions/setup-android@v4
