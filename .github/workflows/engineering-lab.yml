@@ -50,7 +50,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ matrix.project == 'for' && '21' || '17' }}
       - name: Set up Android SDK
         if: matrix.project == '3scan' || matrix.project == 'payesh' || matrix.project == 'Unicode' || matrix.project == 'for'
         uses: android-actions/setup-android@v4
