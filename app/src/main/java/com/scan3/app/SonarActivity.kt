@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
@@ -19,6 +21,9 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 class SonarActivity : Activity() {
     private lateinit var resTv: TextView
@@ -35,15 +40,20 @@ class SonarActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("sonar", MODE_PRIVATE)
+        val storedOffset = prefs.getFloat("offset", 0f)
+        if (storedOffset < -0.10f || storedOffset > 0.25f) {
+            prefs.edit().putFloat("offset", 0f).putBoolean("calibrated", false).apply()
+            logBuf.append("کالیبراسیون نامعتبر قبلی (${"%.1f".format(storedOffset * 100f)} cm) پاک شد\n")
+        }
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(32), dp(16), dp(16))
         }
-        col.addView(text("سونار-متر (اندازه‌گیری فاصله با صدا)", 18f, Color.BLACK))
+        col.addView(text("سونار-متر هوشمند", 18f, Color.BLACK))
         col.addView(text(
-            "لبه‌ی پایین گوشی (محل شارژر) را رو به دیوار و عمود بر آن بگیرید، گوشی را ثابت نگه دارید و صدای رسانه را حدود ۷۰٪ بگذارید. " +
-                "هر اندازه‌گیری ۸ صدای کوتاه می‌فرستد. برد مؤثر حدود ۴ تا ۵ متر.", 13f, Color.DKGRAY))
+            "لبه‌ی پایین گوشی (محل شارژر) را رو به یک دیوار صاف و عمود بر آن، با فاصله‌ی بیش از ۳۰ سانتی‌متر، روی سطح ثابت بگذارید. " +
+                "اپ خودش صدا را تنظیم می‌کند، ۳ بار اندازه می‌گیرد، پراکندگی را می‌سنجد و مشکلات را تشخیص می‌دهد (حدود ۱۰ ثانیه).", 13f, Color.DKGRAY))
 
         resTv = text("—", 40f, Color.rgb(0, 100, 0))
         detTv = text("", 13f, Color.DKGRAY)
@@ -56,7 +66,7 @@ class SonarActivity : Activity() {
             setText(prefs.getFloat("temp", 20f).toString())
         }
         knownEt = EditText(this).apply {
-            hint = "برای کالیبره: فاصله‌ی واقعی تا دیوار (cm)"
+            hint = "برای کالیبره: فاصله‌ی واقعی تا دیوار به سانتی‌متر (۱ متر = ۱۰۰)"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         }
         col.addView(tempEt)
@@ -64,6 +74,11 @@ class SonarActivity : Activity() {
 
         col.addView(button("اندازه‌گیری") { measure(false) })
         col.addView(button("کالیبره (با فاصله‌ی واقعی بالا)") { measure(true) })
+        col.addView(button("ریست کالیبراسیون") {
+            prefs.edit().putFloat("offset", 0f).putBoolean("calibrated", false).apply()
+            logBuf.append("کالیبراسیون ریست شد\n")
+            Toast.makeText(this, "کالیبراسیون پاک شد", Toast.LENGTH_SHORT).show()
+        })
         col.addView(button("فهرست سنسورها و میکروفون‌ها") { showText("سنسورها", SensorInfo.full(this)) })
         col.addView(button("گزارش عیب‌یابی سونار") { showText("گزارش سونار", buildReport()) })
 
@@ -80,6 +95,15 @@ class SonarActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    private fun headphonesConnected(): Boolean {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val bad = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_USB_HEADSET
+        )
+        return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in bad }
+    }
+
     private fun measure(forCal: Boolean) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingCal = forCal
@@ -90,54 +114,133 @@ class SonarActivity : Activity() {
         val temp = tempEt.text.toString().toFloatOrNull() ?: 20f
         prefs.edit().putFloat("temp", temp).apply()
         val known = knownEt.text.toString().toFloatOrNull()
-        if (forCal && (known == null || known <= 0f)) {
-            Toast.makeText(this, "فاصله‌ی واقعی را بر حسب سانتی‌متر وارد کنید", Toast.LENGTH_LONG).show()
+        if (forCal && (known == null || known < 30f || known > 500f)) {
+            Toast.makeText(this, "فاصله‌ی کالیبراسیون باید بین ۳۰ تا ۵۰۰ سانتی‌متر باشد (مثلاً ۱۰۰ برای یک متر)", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (headphonesConnected()) {
+            resTv.text = "—"
+            detTv.text = "هدفون یا بلوتوث وصل است؛ صدا از بلندگوی گوشی پخش نمی‌شود. آن را جدا کنید."
             return
         }
         busy = true
         resTv.text = "…"
-        detTv.text = "در حال ارسال صدا و پردازش (حدود ۳ ثانیه)"
+        resTv.setTextColor(Color.DKGRAY)
         Thread {
-            val r = try { Sonar.measure(this, temp) } catch (e: Exception) { Sonar.failed("خطا: ${e.javaClass.simpleName}") }
-            runOnUiThread { show(r, forCal, known, temp); busy = false }
+            val results = ArrayList<Sonar.Result>()
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val oldV = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            var frac = 0.75f
+            var lastFrac = frac
+            try {
+                for (i in 1..3) {
+                    runOnUiThread { detTv.text = "اندازه‌گیری $i از ۳ … (صدا خودکار تنظیم می‌شود)" }
+                    try {
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, (maxV * frac).roundToInt().coerceIn(1, maxV), 0)
+                    } catch (e: Exception) { }
+                    lastFrac = frac
+                    val r = try { Sonar.measure(this, temp) } catch (e: Exception) { Sonar.failed("خطا: ${e.javaClass.simpleName}") }
+                    results.add(r)
+                    if (r.ok) {
+                        if (r.clipped) frac = max(0.3f, frac - 0.2f)
+                        else if (r.snr < 10f) frac = min(1f, frac + 0.15f)
+                    } else if (r.msg.startsWith("صدای ارسالی")) {
+                        frac = min(1f, frac + 0.2f)
+                    }
+                }
+            } finally {
+                try { am.setStreamVolume(AudioManager.STREAM_MUSIC, oldV, 0) } catch (e: Exception) { }
+            }
+            runOnUiThread { show(results, forCal, known, temp, lastFrac); busy = false }
         }.start()
     }
 
-    private fun show(r: Sonar.Result, forCal: Boolean, known: Float?, temp: Float) {
+    private fun show(results: List<Sonar.Result>, forCal: Boolean, known: Float?, temp: Float, vol: Float) {
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-        if (!r.ok) {
+        val oks = results.filter { it.ok }
+        if (oks.isEmpty()) {
+            val m = results.lastOrNull()?.msg ?: "نتیجه‌ای نیست"
             resTv.text = "—"
-            detTv.text = r.msg
-            logBuf.append("$stamp [FAIL] ${r.msg} (منبع: ${r.source})\n")
-            Diag.log("SONAR", r.msg)
+            resTv.setTextColor(Color.rgb(180, 0, 0))
+            detTv.text = "❌ $m"
+            logBuf.append("$stamp [FAIL] $m\n")
+            Diag.log("SONAR", m)
             return
         }
+        val raws = oks.map { it.rawM }.sorted()
+        val n = raws.size
+        val med = if (n % 2 == 1) raws[n / 2] else (raws[n / 2 - 1] + raws[n / 2]) / 2f
+        val spread = raws.last() - raws.first()
+        val minSnr = oks.minOf { it.snr }
+        val anyClip = oks.any { it.clipped }
+        val first = oks[0]
         var offset = prefs.getFloat("offset", 0f)
-        if (forCal && known != null) {
-            offset = known / 100f - r.rawM
-            prefs.edit().putFloat("offset", offset).apply()
-        }
-        val dist = r.rawM + offset
-        resTv.text = "%.1f cm".format(dist * 100f)
+        var calibrated = prefs.getBoolean("calibrated", false)
         val sb = StringBuilder()
-        if (forCal) sb.append("کالیبره شد؛ جبران = ${"%.1f".format(offset * 100f)} cm\n")
-        sb.append("نزدیک‌ترین بازتاب؛ فاصله‌ی خام: ${"%.1f".format(r.rawM * 100f)} cm\n")
-        sb.append("قوی‌ترین بازتاب: ${"%.1f".format((r.strongestRawM + offset) * 100f)} cm\n")
-        sb.append("کیفیت (SNR): ${"%.1f".format(r.snr)} ، pingهای معتبر: ${r.pingsUsed}/8\n")
-        if (r.snr < 10f) sb.append("⚠ کیفیت پایین است؛ نزدیک‌تر یا عمودتر روی دیوار بگیرید.\n")
-        if (r.clipped) sb.append("⚠ صدای ضبط‌شده اشباع شده؛ صدای رسانه را کم کنید.\n")
-        if (known == null || !forCal) {
-            if (offset == 0f) sb.append("هنوز کالیبره نشده؛ برای دقت سانتی‌متری یک بار کالیبره کنید.\n")
+
+        if (forCal && known != null) {
+            val newOff = known / 100f - med
+            if (newOff < -0.10f || newOff > 0.25f) {
+                resTv.text = "—"
+                resTv.setTextColor(Color.rgb(180, 0, 0))
+                detTv.text = "❌ کالیبراسیون رد شد: مقدار خام ${"%.1f".format(med * 100f)} cm با فاصله‌ی واردشده (${known.toInt()} cm) جور نیست. " +
+                    "فاصله را به سانتی‌متر وارد کنید، لبه‌ی پایین گوشی را عمود روبه‌روی دیوار صاف بگیرید و جلوی بلندگو و میکروفون را نپوشانید."
+                logBuf.append("$stamp [CAL-REJECT] raw=${"%.2f".format(med * 100f)}cm known=${known}cm\n")
+                return
+            }
+            if (spread > 0.03f) {
+                resTv.text = "—"
+                resTv.setTextColor(Color.rgb(180, 0, 0))
+                detTv.text = "❌ کالیبراسیون رد شد: اندازه‌گیری‌ها پایدار نبودند (پراکندگی ${"%.1f".format(spread * 100f)} cm). گوشی را روی سطح ثابت بگذارید و دوباره امتحان کنید."
+                logBuf.append("$stamp [CAL-REJECT] spread=${"%.2f".format(spread * 100f)}cm\n")
+                return
+            }
+            offset = newOff
+            calibrated = true
+            prefs.edit().putFloat("offset", offset).putBoolean("calibrated", true).apply()
+            sb.append("✅ کالیبره شد؛ جبران = ${"%.1f".format(offset * 100f)} cm\n")
         }
+
+        val dist = med + offset
+        val verdict: String
+        val color: Int
+        if (n >= 2 && spread <= 0.01f && minSnr >= 15f) {
+            verdict = "✅ قابل‌اعتماد"; color = Color.rgb(0, 120, 0)
+        } else if (spread <= 0.03f && minSnr >= 8f) {
+            verdict = "⚠ متوسط"; color = Color.rgb(200, 120, 0)
+        } else {
+            verdict = "❌ نامطمئن"; color = Color.rgb(180, 0, 0)
+        }
+        resTv.text = "%.1f cm".format(dist * 100f)
+        resTv.setTextColor(color)
+        sb.append("وضعیت: $verdict\n")
+        sb.append("پراکندگی $n اندازه‌گیری: ${"%.1f".format(spread * 100f)} cm ، کمترین SNR: ${"%.0f".format(minSnr)} ، صدای خودکار: ${(vol * 100).toInt()}٪\n")
+
+        if (!calibrated) sb.append("• هنوز کالیبره نشده؛ برای دقت، یک بار با فاصله‌ی واقعی (۳۰ تا ۵۰۰ cm) کالیبره کنید.\n")
+        if (n < 3) sb.append("• فقط $n از ۳ اندازه‌گیری موفق بود.\n")
+        if (spread > 0.03f) sb.append("• نتیجه‌ها با هم فرق دارند: گوشی را روی سطح ثابت بگذارید و محیط را ساکت کنید.\n")
+        if (minSnr < 8f) sb.append("• سیگنال ضعیف است: نزدیک‌تر شوید، دیوار صاف‌تر انتخاب کنید و جلوی بلندگو و میکروفون باز باشد.\n")
+        if (anyClip) sb.append("• صدا اشباع شد؛ اپ صدا را کم کرد، دوباره اندازه بگیرید.\n")
+        if (med < 0.15f) sb.append("• پژواک خیلی نزدیک است؛ حداقل ۳۰ cm از دیوار فاصله بگیرید.\n")
+        if (first.strongestRawM - first.rawM > 0.05f) {
+            sb.append("• چند بازتاب هست؛ نزدیک‌ترین جسم نشان داده شد و قوی‌ترین بازتاب ${"%.1f".format((first.strongestRawM + offset) * 100f)} cm است.\n")
+        }
+        if (temp < 0f || temp > 40f) sb.append("• دمای واردشده غیرعادی است؛ دمای واقعی اتاق را وارد کنید.\n")
         detTv.text = sb.toString()
-        logBuf.append("$stamp raw=${"%.2f".format(r.rawM * 100f)}cm offset=${"%.2f".format(offset * 100f)}cm snr=${"%.1f".format(r.snr)} " +
-            "pings=${r.pingsUsed} clip=${r.clipped} T=${temp}C src=${r.source}${if (forCal) " [کالیبره]" else ""}\n")
-        Diag.log("SONAR", "dist=${"%.1f".format(dist * 100f)}cm snr=${"%.1f".format(r.snr)}")
+
+        logBuf.append(
+            "$stamp raws=${raws.joinToString { "%.2f".format(it * 100f) }}cm offset=${"%.2f".format(offset * 100f)}cm " +
+                "spread=${"%.2f".format(spread * 100f)}cm minSnr=${"%.1f".format(minSnr)} vol=${(vol * 100).toInt()}% " +
+                "clip=$anyClip T=${temp}C src=${first.source} verdict=$verdict${if (forCal) " [کالیبره]" else ""}\n"
+        )
+        Diag.log("SONAR", "dist=${"%.1f".format(dist * 100f)}cm spread=${"%.1f".format(spread * 100f)}cm $verdict")
     }
 
     private fun buildReport(): String =
         "=== گزارش سونار 3scan ===\n" +
-            "جبران کالیبراسیون ذخیره‌شده: ${"%.1f".format(prefs.getFloat("offset", 0f) * 100f)} cm\n\n" +
+            "جبران کالیبراسیون ذخیره‌شده: ${"%.1f".format(prefs.getFloat("offset", 0f) * 100f)} cm " +
+            "(کالیبره: ${prefs.getBoolean("calibrated", false)})\n\n" +
             SensorInfo.full(this) + "\n--- اندازه‌گیری‌ها ---\n" + logBuf.toString()
 
     private fun showText(title: String, body: String) {
