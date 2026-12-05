@@ -28,7 +28,7 @@ object Sonar {
     private const val PING_SAMPLES = 4800
     private const val N_PINGS = 8
     private const val MAX_RANGE_M = 6.0
-    private const val MIN_GAP = 60          // ignore echoes closer than ~10 cm (phone body / hand)
+    private const val MIN_GAP = 100         // ignore the first ~2 ms after the direct sound (speaker ringing / phone body)
 
     class Result(
         val ok: Boolean,
@@ -39,7 +39,8 @@ object Sonar {
         val clipped: Boolean,
         val pingsUsed: Int,
         val source: String,
-        val msg: String
+        val msg: String,
+        val peaks: FloatArray = FloatArray(0)   // pairs: rawM, prominence/noise (top 5)
     )
 
     private val M = (DUR * FS).toInt()
@@ -186,19 +187,27 @@ object Sonar {
         val region = avg.copyOfRange(MIN_GAP, w)
         val noise = max(region.copyOf().also { it.sort() }[region.size / 2], 1e-9f)
 
-        val cand = ArrayList<Int>()
+        class Cand(val j: Int, val prom: Float)
+        val cands = ArrayList<Cand>()
         for (j in MIN_GAP + 6 until w - 7) {
             val v = avg[j]
             var isMax = true
             for (u in j - 6..j + 6) if (avg[u] > v) { isMax = false; break }
-            if (isMax) cand.add(j)
+            if (!isMax) continue
+            var lmin = Float.MAX_VALUE
+            for (u in max(0, j - 40)..(j - 3)) if (avg[u] < lmin) lmin = avg[u]
+            var rmin = Float.MAX_VALUE
+            for (u in (j + 3)..min(w - 1, j + 40)) if (avg[u] < rmin) rmin = avg[u]
+            val prom = v - max(lmin, rmin)      // how far the bump stands above its surroundings (ringing tails have ~0)
+            if (prom > 0f) cands.add(Cand(j, prom))
         }
-        if (cand.isEmpty()) return fail("اکوی قابل‌اعتماد پیدا نشد.", src)
-        var emax = 0f
-        for (j in cand) emax = max(emax, avg[j])
-        val thr = max(6f * noise, 0.25f * emax)
-        val nearJ = cand.firstOrNull { avg[it] >= thr } ?: return fail("اکوی قوی‌تر از نویز پیدا نشد؛ به دیوار نزدیک‌تر شوید یا صدا را بیشتر کنید.", src)
-        val strongJ = cand.maxByOrNull { avg[it] } ?: nearJ
+        if (cands.isEmpty()) return fail("اکوی قابل‌اعتماد پیدا نشد.", src)
+        var pmax = 0f
+        for (c in cands) pmax = max(pmax, c.prom)
+        val thr = max(8f * noise, 0.2f * pmax)
+        val near = cands.firstOrNull { it.prom >= thr }
+            ?: return fail("اکوی قوی‌تر از نویز پیدا نشد؛ به دیوار صاف‌تر یا نزدیک‌تر (۵۰ تا ۳۰۰ cm) بگیرید.", src)
+        val strong = cands.maxByOrNull { it.prom } ?: near
 
         fun refine(j: Int): Float {
             val a = avg[j - 1]
@@ -208,8 +217,14 @@ object Sonar {
             val dl = if (den != 0f) 0.5f * (a - c) / den else 0f
             return j + dl.coerceIn(-1f, 1f)
         }
-        val rawNear = cs * (refine(nearJ) / FS) / 2f
-        val rawStrong = cs * (refine(strongJ) / FS) / 2f
-        return Result(true, rawNear, rawStrong, avg[nearJ] / noise, directAmp, clip, used, src, "")
+        val rawNear = cs * (refine(near.j) / FS) / 2f
+        val rawStrong = cs * (refine(strong.j) / FS) / 2f
+        val top = cands.sortedByDescending { it.prom }.take(5)
+        val peaks = FloatArray(top.size * 2)
+        for (i in top.indices) {
+            peaks[2 * i] = cs * (top[i].j.toFloat() / FS) / 2f
+            peaks[2 * i + 1] = top[i].prom / noise
+        }
+        return Result(true, rawNear, rawStrong, near.prom / noise, directAmp, clip, used, src, "", peaks)
     }
 }

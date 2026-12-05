@@ -52,7 +52,7 @@ class SonarActivity : Activity() {
         }
         col.addView(text("سونار-متر هوشمند", 18f, Color.BLACK))
         col.addView(text(
-            "لبه‌ی پایین گوشی (محل شارژر) را رو به یک دیوار صاف و عمود بر آن، با فاصله‌ی بیش از ۳۰ سانتی‌متر، روی سطح ثابت بگذارید. " +
+            "لبه‌ی پایین گوشی (محل شارژر) را رو به یک دیوار صاف و عمود بر آن، با فاصله‌ی بیش از ۴۰ سانتی‌متر، روی سطح ثابت بگذارید. " +
                 "اپ خودش صدا را تنظیم می‌کند، ۳ بار اندازه می‌گیرد، پراکندگی را می‌سنجد و مشکلات را تشخیص می‌دهد (حدود ۱۰ ثانیه).", 13f, Color.DKGRAY))
 
         resTv = text("—", 40f, Color.rgb(0, 100, 0))
@@ -114,8 +114,8 @@ class SonarActivity : Activity() {
         val temp = tempEt.text.toString().toFloatOrNull() ?: 20f
         prefs.edit().putFloat("temp", temp).apply()
         val known = knownEt.text.toString().toFloatOrNull()
-        if (forCal && (known == null || known < 30f || known > 500f)) {
-            Toast.makeText(this, "فاصله‌ی کالیبراسیون باید بین ۳۰ تا ۵۰۰ سانتی‌متر باشد (مثلاً ۱۰۰ برای یک متر)", Toast.LENGTH_LONG).show()
+        if (forCal && (known == null || known < 40f || known > 500f)) {
+            Toast.makeText(this, "فاصله‌ی کالیبراسیون باید بین ۴۰ تا ۵۰۰ سانتی‌متر باشد (مثلاً ۱۰۰ برای یک متر)", Toast.LENGTH_LONG).show()
             return
         }
         if (headphonesConnected()) {
@@ -217,12 +217,21 @@ class SonarActivity : Activity() {
         sb.append("وضعیت: $verdict\n")
         sb.append("پراکندگی $n اندازه‌گیری: ${"%.1f".format(spread * 100f)} cm ، کمترین SNR: ${"%.0f".format(minSnr)} ، صدای خودکار: ${(vol * 100).toInt()}٪\n")
 
-        if (!calibrated) sb.append("• هنوز کالیبره نشده؛ برای دقت، یک بار با فاصله‌ی واقعی (۳۰ تا ۵۰۰ cm) کالیبره کنید.\n")
+        if (first.peaks.size >= 2) {
+            sb.append("پژواک‌های دیده‌شده (فاصله × قدرت نسبت به نویز): ")
+            var k = 0
+            while (k + 1 < first.peaks.size) {
+                sb.append("${"%.0f".format((first.peaks[k] + offset) * 100f)}cm×${"%.0f".format(first.peaks[k + 1])}  ")
+                k += 2
+            }
+            sb.append("\n")
+        }
+        if (!calibrated) sb.append("• هنوز کالیبره نشده؛ برای دقت، یک بار با فاصله‌ی واقعی (۴۰ تا ۵۰۰ cm) کالیبره کنید.\n")
         if (n < 3) sb.append("• فقط $n از ۳ اندازه‌گیری موفق بود.\n")
         if (spread > 0.03f) sb.append("• نتیجه‌ها با هم فرق دارند: گوشی را روی سطح ثابت بگذارید و محیط را ساکت کنید.\n")
         if (minSnr < 8f) sb.append("• سیگنال ضعیف است: نزدیک‌تر شوید، دیوار صاف‌تر انتخاب کنید و جلوی بلندگو و میکروفون باز باشد.\n")
         if (anyClip) sb.append("• صدا اشباع شد؛ اپ صدا را کم کرد، دوباره اندازه بگیرید.\n")
-        if (med < 0.15f) sb.append("• پژواک خیلی نزدیک است؛ حداقل ۳۰ cm از دیوار فاصله بگیرید.\n")
+        if (med < 0.15f) sb.append("• پژواک خیلی نزدیک است؛ حداقل ۴۰ cm از دیوار فاصله بگیرید.\n")
         if (first.strongestRawM - first.rawM > 0.05f) {
             sb.append("• چند بازتاب هست؛ نزدیک‌ترین جسم نشان داده شد و قوی‌ترین بازتاب ${"%.1f".format((first.strongestRawM + offset) * 100f)} cm است.\n")
         }
@@ -232,6 +241,7 @@ class SonarActivity : Activity() {
         logBuf.append(
             "$stamp raws=${raws.joinToString { "%.2f".format(it * 100f) }}cm offset=${"%.2f".format(offset * 100f)}cm " +
                 "spread=${"%.2f".format(spread * 100f)}cm minSnr=${"%.1f".format(minSnr)} vol=${(vol * 100).toInt()}% " +
+                "peaks=${first.peaks.toList().chunked(2).joinToString(" ") { "%.1fcm×%.0f".format(it[0] * 100f, it[1]) }} " +
                 "clip=$anyClip T=${temp}C src=${first.source} verdict=$verdict${if (forCal) " [کالیبره]" else ""}\n"
         )
         Diag.log("SONAR", "dist=${"%.1f".format(dist * 100f)}cm spread=${"%.1f".format(spread * 100f)}cm $verdict")
