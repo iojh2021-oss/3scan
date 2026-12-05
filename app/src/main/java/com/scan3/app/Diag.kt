@@ -102,6 +102,9 @@ object Diag {
             line("وضعیت حرارتی (0=عادی ... 6=اضطراری): ${pm.currentThermalStatus}")
         }
         line()
+        line("--- سنسورها ---")
+        sb.append(SensorInfo.brief(ctx))
+        line()
         line("--- تنظیمات اسکن ---")
         line("اندازه شبکه نقاط: ${"%.1f".format(Cfg.VOXEL * 100)} cm")
         line("بازه عمق: ${Cfg.MIN_DEPTH} تا ${Cfg.MAX_DEPTH} m ، آستانه اطمینان: ${Cfg.MIN_CONF}/255")
