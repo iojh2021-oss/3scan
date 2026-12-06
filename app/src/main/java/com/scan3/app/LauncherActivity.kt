@@ -23,8 +23,9 @@ class LauncherActivity : Activity() {
         col.addView(TextView(this).apply { text = "3scan"; textSize = 28f; setTextColor(Color.BLACK); gravity = Gravity.CENTER })
         col.addView(btn("اسکن با دوربین (نیازمند ARCore)") { startActivity(Intent(this, MainActivity::class.java)) })
         col.addView(btn("سونار-متر و تست سنسورها (همه‌ی گوشی‌ها)") { startActivity(Intent(this, SonarActivity::class.java)) })
+        col.addView(btn("عمق هوشمند + اندازه‌گیری هندسی (بدون ARCore)") { startActivity(Intent(this, DepthActivity::class.java)) })
         col.addView(TextView(this).apply {
-            text = "اسکن دوربین فقط روی گوشی‌هایی کار می‌کند که ARCore را پشتیبانی کنند. سونار-متر فقط به بلندگو و میکروفون نیاز دارد."
+            text = "اسکن دوربین فقط روی گوشی‌هایی کار می‌کند که ARCore را پشتیبانی کنند. سونار-متر فقط به بلندگو و میکروفون نیاز دارد. «عمق هوشمند» با دوربین و شتاب‌سنج کار می‌کند و به ARCore و ژیروسکوپ نیاز ندارد (مناسب Galaxy A05s)."
             textSize = 13f; setTextColor(Color.DKGRAY); setPadding(0, dp(16), 0, 0)
         })
         setContentView(col)

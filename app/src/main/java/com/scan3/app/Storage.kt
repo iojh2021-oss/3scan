@@ -30,11 +30,14 @@ object Storage {
     }
 
     /** Binary little-endian PLY, 15 bytes/point (xyz float + gray as r=g=b). Units: meters, Y up. */
-    fun writePly(ctx: Context, snap: SceneRenderer.Snapshot, name: String): String {
+    fun writePly(
+        ctx: Context, snap: SceneRenderer.Snapshot, name: String,
+        comment: String = "3scan grayscale point cloud; meters; Y up; ARCore world frame"
+    ): String {
         val (os, path) = open(ctx, name, "application/octet-stream")
         os.use { out ->
             val header = "ply\nformat binary_little_endian 1.0\n" +
-                "comment 3scan grayscale point cloud; meters; Y up; ARCore world frame\n" +
+                "comment $comment\n" +
                 "element vertex ${snap.count}\n" +
                 "property float x\nproperty float y\nproperty float z\n" +
                 "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"
@@ -57,6 +60,12 @@ object Storage {
             }
             out.flush()
         }
+        return path
+    }
+
+    fun writePng(ctx: Context, bmp: android.graphics.Bitmap, name: String): String {
+        val (os, path) = open(ctx, name, "image/png")
+        os.use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it); it.flush() }
         return path
     }
 

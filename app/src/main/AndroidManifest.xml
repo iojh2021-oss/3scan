@@ -35,5 +35,10 @@
             android:name=".SonarActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
+
+        <activity
+            android:name=".DepthActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
     </application>
 </manifest>

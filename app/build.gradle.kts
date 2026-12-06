@@ -11,8 +11,9 @@ android {
         applicationId = "com.scan3.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     val ks = rootProject.file("3scan-debug.keystore")
@@ -35,8 +36,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    androidResources { noCompress += listOf("onnx") }
 }
 
 dependencies {
     implementation("com.google.ar:core:1.44.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
 }

@@ -25,6 +25,7 @@ class MiniMapView(ctx: Context) : View(ctx) {
     private val text = Paint().apply { color = Color.WHITE; textSize = 26f; isAntiAlias = true }
 
     var radiusM = 6f
+    var northLabel = "N"
 
     fun update(s: SceneRenderer.MapState) { state = s; postInvalidate() }
 
@@ -69,7 +70,7 @@ class MiniMapView(ctx: Context) : View(ctx) {
             a.moveTo(tip[0], tip[1]); a.lineTo(l[0], l[1]); a.lineTo(r[0], r[1]); a.close()
             c.drawPath(a, arrow)
         }
-        c.drawText("N", cx - 8f, 28f, text)
+        c.drawText(northLabel, cx - 8f, 28f, text)
         c.drawText("${radiusM.toInt()}m", 10f, h - 10f, text)
     }
 }
